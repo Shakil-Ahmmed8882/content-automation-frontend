@@ -14,6 +14,8 @@ import {
 } from "@/components/reusable-ui-blocks/form";
 import { Input } from "@/components/ui/input";
 
+const otpSlots = ["one", "two", "three", "four", "five", "six"] as const;
+
 export function PasswordField({
   name = "password",
   label = "Password",
@@ -44,25 +46,56 @@ export function PasswordField({
 
 export function OtpField({ description }: { description?: string }) {
   const { control } = useFormContext();
+  const [focused, setFocused] = useState(false);
+
   return (
     <FormField
       control={control}
       name="otp"
       render={({ field }) => (
         <FormItem>
-          <FormLabel>Verification code</FormLabel>
-          <FormControl>
-            <Input
-              {...field}
-              value={field.value ?? ""}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              className="h-12 text-center font-mono text-xl tracking-[0.4em]"
-              placeholder="000000"
-              autoFocus
-            />
-          </FormControl>
+          <FormLabel className="auth-otp-label">Verification code</FormLabel>
+          <div className="auth-otp-input-wrap">
+            <div className="auth-otp-boxes">
+              {otpSlots.map((slot, index) => {
+                const value = String(field.value ?? "");
+                const digit = value[index] ?? "";
+                const activeIndex = Math.min(value.length, 5);
+                const active = focused && index === activeIndex;
+
+                return (
+                  <span
+                    className={`auth-otp-box${digit ? " is-filled" : ""}${active ? " is-focused" : ""}`}
+                    key={slot}
+                  >
+                    {digit}
+                  </span>
+                );
+              })}
+            </div>
+            <FormControl>
+              <Input
+                {...field}
+                value={String(field.value ?? "")}
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                className="auth-otp-native-input"
+                autoFocus
+                onFocus={() => setFocused(true)}
+                onBlur={() => {
+                  setFocused(false);
+                  field.onBlur();
+                }}
+                onChange={(event) => {
+                  field.onChange(
+                    event.currentTarget.value.replace(/\D/g, "").slice(0, 6),
+                  );
+                }}
+              />
+            </FormControl>
+          </div>
           {description && <FormDescription>{description}</FormDescription>}
           <FormMessage role="alert" />
         </FormItem>

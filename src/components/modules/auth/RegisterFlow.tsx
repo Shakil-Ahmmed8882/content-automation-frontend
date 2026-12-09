@@ -119,14 +119,13 @@ export default function RegisterFlow() {
         title="Check your email"
         description={
           <>
-            We sent a 6-digit code to{" "}
+            Enter the 6-digit code we sent to{" "}
             <span className="break-all text-foreground">
               {pendingDetails.email}
             </span>
-            . Enter it to finish signing up.
+            . Your code expires in 5 minutes.
           </>
         }
-        footer="Didn't get a code? Check your spam folder."
       >
         <GenericForm
           key="verify"
@@ -134,9 +133,10 @@ export default function RegisterFlow() {
           schema={verifyEmailSchema}
           initialValues={{ email: pendingDetails.email, otp: "" }}
           onSubmit={submitCode}
+          className="auth-verify-form space-y-0"
         >
-          <fieldset disabled={busy} className="space-y-6">
-            <OtpField description="Your code expires in 5 minutes." />
+          <fieldset disabled={busy} className="auth-otp-fields">
+            <OtpField />
           </fieldset>
           <AuthError error={error} cooldown={cooldown} />
           {error?.status === 409 && (
@@ -153,7 +153,7 @@ export default function RegisterFlow() {
             isLoading={verify.isPending}
             disabled={busy || cooldown > 0}
           />
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="auth-verify-links">
             <Button
               type="button"
               variant="ghost"
@@ -180,6 +180,9 @@ export default function RegisterFlow() {
                 : "Use a different email"}
             </Button>
           </div>
+          <p className="auth-verification-footnote">
+            Didn&apos;t get a code? Check your spam folder.
+          </p>
         </GenericForm>
       </AuthCard>
     );
@@ -197,6 +200,7 @@ export default function RegisterFlow() {
           </Link>
         </>
       }
+      footerInsideCard
     >
       <GenericForm
         key="details"
@@ -204,8 +208,9 @@ export default function RegisterFlow() {
         schema={registerSchema}
         initialValues={{ name: "", email: "", password: "" }}
         onSubmit={submitDetails}
+        className="auth-register-form space-y-0"
       >
-        <fieldset disabled={busy} className="space-y-6">
+        <fieldset disabled={busy} className="auth-form-fields">
           <TextField name="name" label="Name" autoComplete="name" required />
           <TextField
             name="email"
@@ -229,6 +234,7 @@ export default function RegisterFlow() {
           label="Create account"
           loadingLabel="Sending code..."
           disabled={cooldown > 0}
+          className="auth-submit-button"
         />
       </GenericForm>
     </AuthCard>

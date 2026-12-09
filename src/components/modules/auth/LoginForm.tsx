@@ -61,12 +61,14 @@ export default function LoginForm() {
           </Link>
         </>
       }
+      footerInsideCard
     >
       <GenericForm
         ref={ref}
         schema={loginSchema}
         initialValues={{ email: demo.email, password: demo.password }}
         onSubmit={submit}
+        className="auth-login-form space-y-0"
       >
         {params.get("reason") === "session-expired" && (
           <AuthAlert variant="info">
@@ -79,7 +81,7 @@ export default function LoginForm() {
             with your own account.
           </AuthAlert>
         )}
-        <fieldset disabled={mutation.isPending} className="space-y-6">
+        <fieldset disabled={mutation.isPending} className="auth-form-fields">
           <TextField
             name="email"
             label="Email"
@@ -89,7 +91,7 @@ export default function LoginForm() {
           />
           <PasswordField />
         </fieldset>
-        <div className="-mt-3 flex justify-end">
+        <div className="auth-forgot-link">
           <Link
             href={routes.forgotPassword}
             className="text-sm text-muted-foreground hover:text-foreground hover:underline"
@@ -102,6 +104,7 @@ export default function LoginForm() {
           label="Log in"
           loadingLabel="Logging in..."
           disabled={cooldown > 0}
+          className="auth-submit-button"
         />
       </GenericForm>
     </AuthCard>
