@@ -22,8 +22,7 @@ import {
 type ConnectionOption = {
   key: string;
   name: string;
-  status: Connection["status"];
-  accountName: string | null;
+  connections: Connection[];
 };
 
 function parsePublishParam(value: string | null) {
@@ -38,11 +37,18 @@ function parsePublishParam(value: string | null) {
   );
 }
 
-function connectionMessage(option: ConnectionOption) {
-  if (option.status === "EXPIRED") {
-    return `${option.name} connection has expired. Please reconnect.`;
-  }
-  return null;
+function connectionMessage(connection: Connection | undefined) {
+  if (
+    !connection ||
+    connection.effectiveStatus === "ACTIVE" ||
+    connection.effectiveStatus === "EXPIRING"
+  )
+    return null;
+  if (connection.effectiveStatus === "EXPIRED")
+    return "Connection expired. Please reconnect.";
+  if (connection.effectiveStatus === "REVOKED")
+    return "Access was removed. Reconnect this account.";
+  return "This connection needs attention. Check or reconnect it.";
 }
 
 export function PublishPanel({ postId }: { postId: string }) {
@@ -56,30 +62,51 @@ export function PublishPanel({ postId }: { postId: string }) {
   const requestedKeySignature = requestedKeys.join(",");
   const appliedPublishParam = useRef<string | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [selectedConnectionIds, setSelectedConnectionIds] = useState<
+    Record<string, string>
+  >({});
   const connections = useConnections();
   const post = usePost(postId);
   const publish = usePublishPost();
 
   const options = useMemo<ConnectionOption[]>(
     () =>
-      (connections.data ?? []).map((connection) => ({
-        key: connection.platform.key,
-        name: connection.platform.name,
-        status: connection.status,
-        accountName: connection.platformAccountName,
-      })),
+      Array.from(
+        (connections.data ?? [])
+          .reduce((groups, connection) => {
+            const current = groups.get(connection.platform.key) ?? {
+              key: connection.platform.key,
+              name: connection.platform.name,
+              connections: [],
+            };
+            current.connections.push(connection);
+            groups.set(connection.platform.key, current);
+            return groups;
+          }, new Map<string, ConnectionOption>())
+          .values(),
+      ),
     [connections.data],
   );
 
-  const connectedKeys = useMemo(
-    () =>
-      new Set(
-        options
-          .filter((option) => option.status === "CONNECTED")
-          .map((option) => option.key),
-      ),
-    [options],
-  );
+  useEffect(() => {
+    setSelectedConnectionIds((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const option of options) {
+        if (!next[option.key]) {
+          next[option.key] =
+            option.connections.find(
+              (connection) => connection.isDefault && connection.isPublishable,
+            )?.id ??
+            option.connections.find((connection) => connection.isPublishable)
+              ?.id ??
+            "";
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [options]);
 
   useEffect(() => {
     if (
@@ -92,7 +119,9 @@ export function PublishPanel({ postId }: { postId: string }) {
     setSelectedKeys(
       requestedKeys.filter((key) =>
         options.some(
-          (option) => option.key === key && option.status === "CONNECTED",
+          (option) =>
+            option.key === key &&
+            option.connections.some((connection) => connection.isPublishable),
         ),
       ),
     );
@@ -103,7 +132,8 @@ export function PublishPanel({ postId }: { postId: string }) {
   );
   const expiredRequestedOptions = options.filter(
     (option) =>
-      requestedKeys.includes(option.key) && option.status === "EXPIRED",
+      requestedKeys.includes(option.key) &&
+      !option.connections.some((connection) => connection.isPublishable),
   );
   const hasPostContent = Boolean(post.data?.content.trim());
   const disabledReason = !hasPostContent
@@ -137,7 +167,13 @@ export function PublishPanel({ postId }: { postId: string }) {
   function handlePublish() {
     if (!canPublish) return;
     publish.mutate(
-      { postId, platforms: selectedKeys },
+      {
+        postId,
+        targets: selectedKeys.map((platformKey) => ({
+          platformKey,
+          connectionId: selectedConnectionIds[platformKey] || undefined,
+        })),
+      },
       {
         onSuccess: (result) => {
           clearPublishParam();
@@ -230,13 +266,26 @@ export function PublishPanel({ postId }: { postId: string }) {
           </div>
         ) : (
           options.map((option) => {
-            const disabled = !connectedKeys.has(option.key);
-            const message = connectionMessage(option);
+            const publishable = option.connections.filter(
+              (connection) => connection.isPublishable,
+            );
+            const selectedConnection =
+              publishable.find(
+                (connection) =>
+                  connection.id === selectedConnectionIds[option.key],
+              ) ??
+              publishable.find((connection) => connection.isDefault) ??
+              publishable[0];
+            const statusConnection =
+              selectedConnection ??
+              option.connections.find((connection) => connection.isDefault) ??
+              option.connections[0];
+            const disabled = !selectedConnection;
+            const message = connectionMessage(statusConnection);
             const checkboxId = `publish-${option.key}`;
             return (
-              <label
+              <div
                 key={option.key}
-                htmlFor={checkboxId}
                 className={cn(
                   "flex cursor-pointer items-start gap-3 rounded-md border border-border bg-background p-4 transition-[border-color,background-color] duration-150",
                   "focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40",
@@ -253,20 +302,55 @@ export function PublishPanel({ postId }: { postId: string }) {
                     togglePlatform(option.key, checked === true)
                   }
                 />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm leading-5 font-medium">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <label
+                    htmlFor={checkboxId}
+                    className="block text-sm leading-5 font-medium"
+                  >
                     {option.name}
-                  </span>
-                  <span className="mt-1 block text-xs text-muted-foreground">
-                    {option.accountName ?? "Linked account"}
-                  </span>
+                  </label>
+                  {publishable.length > 1 ? (
+                    <label className="block max-w-sm text-xs text-muted-foreground">
+                      <span className="mb-1 block">Publish as</span>
+                      <select
+                        className="h-9 w-full rounded-sm border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                        value={selectedConnection?.id ?? ""}
+                        onChange={(event) =>
+                          setSelectedConnectionIds((current) => ({
+                            ...current,
+                            [option.key]: event.target.value,
+                          }))
+                        }
+                      >
+                        {publishable.map((connection) => (
+                          <option key={connection.id} value={connection.id}>
+                            {connection.platformAccountName ?? "Linked account"}
+                            {connection.isDefault ? " (default)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : selectedConnection ? (
+                    <span className="block text-xs text-muted-foreground">
+                      {selectedConnection.platformAccountName ??
+                        "Linked account"}
+                    </span>
+                  ) : null}
                   {message ? (
-                    <span className="mt-2 block text-xs text-warning">
+                    <span className="block text-xs text-warning">
                       {message}
                     </span>
                   ) : null}
-                </span>
-              </label>
+                  {statusConnection && !statusConnection.isPublishable ? (
+                    <Link
+                      href={routes.connections}
+                      className="inline-flex text-xs text-link underline-offset-4 hover:underline"
+                    >
+                      Reconnect
+                    </Link>
+                  ) : null}
+                </div>
+              </div>
             );
           })
         )}
@@ -282,11 +366,23 @@ export function PublishPanel({ postId }: { postId: string }) {
               Connect {platformNameFromKey(key)} before publishing.
             </p>
           ))}
-          {expiredRequestedOptions.map((option) => (
-            <p key={option.key}>
-              {option.name} connection has expired. Please reconnect.
-            </p>
-          ))}
+          {expiredRequestedOptions.map((option) => {
+            const unavailable =
+              option.connections.find(
+                (connection) =>
+                  connection.isDefault && !connection.isPublishable,
+              ) ??
+              option.connections.find(
+                (connection) => !connection.isPublishable,
+              );
+            return (
+              <p key={option.key}>
+                {option.name}:{" "}
+                {connectionMessage(unavailable) ??
+                  "Reconnect this account before publishing."}
+              </p>
+            );
+          })}
         </div>
       ) : null}
 

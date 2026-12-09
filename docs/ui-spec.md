@@ -1342,9 +1342,11 @@ S11 -> GET /connections/:platform/callback?code&state (no auth; state resolves u
         select-page -> seed ["fb-pages"] -> /connections?select=facebook -> S10 picker
                           GET /connections/facebook/pages  (10 min TTL, survives refresh)
                           POST /connections/facebook/select-page {pageId} -> connection -> /connections + toast
-        error/denied -> /connections?error=<cancelled|invalid-state|failed>
+        no managed Facebook Page -> /connections?error=no-pages + Create a Facebook Page card
+        missing scope / unavailable provider / app approval issue -> specific safe error banner
+        error/denied -> /connections?error=<closed OAuth error vocabulary>
 ```
-Rules: callback call fires exactly once (ref guard); `state` is single-use (a refresh of S11 yields "Invalid or expired OAuth state" -> `?error=invalid-state`); platform param validated; config dependency on provider redirect URIs (S11). Reconnect (EXPIRED) is the same flow; backend upserts one connection per user+platform.
+Rules: callback call fires exactly once (ref guard); `state` is single-use (a refresh of S11 yields "Invalid or expired OAuth state" -> `?error=invalid-state`); platform param validated; config dependency on provider redirect URIs (S11). Facebook consent verifies all publishing scopes. No-Page users get the Facebook Page creation link and a Check again action that restarts consent with `auth_type=rerequest`.
 
 ### 4.5 Payment round trip (bKash)
 
@@ -1508,3 +1510,11 @@ None required. Everything above is a reusable block, a shadcn registry component
 - `docs/frontend-architecture.md` also hosts the posts feed on `/dashboard` (consistent with D-UI-1) and follows repo route-group names (consistent with 0.4). Its `useDeletePost` redirect to `/dashboard` matches S09.
 - `docs/spec-traceability.md` records the React Flow requirement as added to the executions slice; S13 specifies the component (`WorkflowGraph`) and the fallback.
 - Query-key names in 0.3 are descriptive; `frontend-architecture.md` uses a key factory (`posts.lists`, `posts.detail(id)`, ...). Use the factory names in code; the invalidation matrix (4.6) maps one-to-one.
+
+## Multi-account social connections update (2026-12-09)
+
+The Connections screen lists every connected account under its provider. Each row shows Page/Profile/Organization type, effective lifecycle badge, expiry hint, default marker, and Check now, Reconnect, Make default, and Disconnect actions. Connect another account remains available after the first connection.
+
+Facebook Page selection uses checkboxes and permits several Pages at once. On the publish panel, each platform has one selected destination; when multiple publishable accounts exist, a dropdown chooses the account. Publish submits explicit connection IDs. Expired, revoked, errored, permission-incomplete, or identity-incomplete accounts are disabled and show a Connections recovery link. The Facebook no-Page card links to Page creation and restarts OAuth with `auth_type=rerequest`.
+
+Public `/privacy`, `/terms`, `/data-deletion`, and `/data-deletion/status?code=` pages are linked from the footer. The data-deletion status view reads its confirmation record from the public backend endpoint.

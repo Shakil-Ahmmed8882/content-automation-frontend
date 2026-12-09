@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarClock, Link2 } from "lucide-react";
+import { CalendarClock, Link2, Star } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { platformIcons } from "@/components/brand/PlatformIcons";
@@ -10,33 +10,14 @@ import { DeleteConfirmModal } from "@/components/reusable-ui-blocks/modal/veriat
 import { cn } from "@/lib/utils";
 import type { Connection } from "@/types/connection.type";
 import type { Platform } from "@/types/platform.type";
-import {
-  type ConnectionCardStatus,
-  ConnectionStatusBadge,
-} from "./ConnectionStatusBadge";
+import { ConnectionStatusBadge } from "./ConnectionStatusBadge";
 import { apiMessage, formatDate } from "./connection-ui.helpers";
 
-function deriveStatus(platform: Platform, connection?: Connection) {
-  if (platform.status === "COMING_SOON") return "COMING_SOON";
-  return connection?.status ?? "NOT_CONNECTED";
-}
-
-/*
- * Brand colour of the inline icon, applied only while the platform is
- * connected (owner request; the tokens live next to the other brand values in
- * globals.css). Spelled out in full so Tailwind can see each class.
- */
 const BRAND_TEXT_CLASS: Record<string, string> = {
   linkedin: "text-brand-linkedin",
   facebook: "text-brand-facebook",
 };
 
-/*
- * The logo is colourful while the account is connected and greyscale/muted
- * otherwise (not connected, expired, coming soon). Both sources are handled:
- * a backend-hosted logo image is desaturated with a CSS filter, the inline
- * brand icon swaps its brand colour for the muted foreground token.
- */
 function PlatformLogo({
   platform,
   connected,
@@ -46,7 +27,6 @@ function PlatformLogo({
 }) {
   const Icon = platformIcons[platform.key as keyof typeof platformIcons];
   const brandClass = BRAND_TEXT_CLASS[platform.key];
-
   return (
     <div
       data-connected={connected}
@@ -78,29 +58,38 @@ function PlatformLogo({
 
 export function PlatformCard({
   platform,
-  connection,
+  connections,
   pendingConnect,
-  pendingDisconnect,
+  pendingDisconnectId,
+  pendingCheckId,
+  pendingDefaultId,
   onConnect,
+  onCheck,
   onDisconnect,
+  onMakeDefault,
 }: {
   platform: Platform;
-  connection?: Connection;
+  connections: Connection[];
   pendingConnect: boolean;
-  pendingDisconnect: boolean;
-  onConnect: (platformKey: string) => Promise<void>;
-  onDisconnect: (platformKey: string) => Promise<void>;
+  pendingDisconnectId: string | null;
+  pendingCheckId: string | null;
+  pendingDefaultId: string | null;
+  onConnect: (platformKey: string, reconnectId?: string) => Promise<void>;
+  onCheck: (connectionId: string) => Promise<void>;
+  onDisconnect: (connectionId: string) => Promise<void>;
+  onMakeDefault: (connectionId: string) => Promise<void>;
 }) {
   const titleId = useId();
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const status = deriveStatus(platform, connection) as ConnectionCardStatus;
-  const disabled = status === "COMING_SOON" || pendingConnect;
-  const connectLabel = status === "EXPIRED" ? "Reconnect" : "Connect";
+  const [confirming, setConfirming] = useState<Connection | null>(null);
+  const comingSoon = platform.status === "COMING_SOON";
+  const hasConnections = connections.length > 0;
+  const connected = connections.some((connection) => connection.isPublishable);
 
   async function confirmDisconnect() {
+    if (!confirming) return;
     try {
-      await onDisconnect(platform.key);
-      setConfirmOpen(false);
+      await onDisconnect(confirming.id);
+      setConfirming(null);
     } catch (error) {
       toast.error(apiMessage(error));
     }
@@ -111,11 +100,11 @@ export function PlatformCard({
       aria-labelledby={titleId}
       className={cn(
         "flex min-w-0 flex-col gap-5 rounded-lg bg-card p-5 shadow-card sm:p-6",
-        status === "COMING_SOON" && "opacity-70",
+        comingSoon && "opacity-70",
       )}
     >
       <div className="flex min-w-0 items-start gap-4">
-        <PlatformLogo platform={platform} connected={status === "CONNECTED"} />
+        <PlatformLogo platform={platform} connected={connected} />
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <h2
@@ -124,100 +113,176 @@ export function PlatformCard({
             >
               {platform.name}
             </h2>
-            <ConnectionStatusBadge status={status} />
-          </div>
-          {connection?.platformAccountName ? (
-            <p className="text-sm text-muted-foreground">
-              {status === "EXPIRED" ? "Expired account" : "Connected"} as{" "}
-              <span className="text-foreground">
-                {connection.platformAccountName}
+            {comingSoon ? (
+              <ConnectionStatusBadge status="COMING_SOON" />
+            ) : hasConnections ? (
+              <span className="rounded-sm border border-border bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                {connections.length} account
+                {connections.length === 1 ? "" : "s"}
               </span>
-            </p>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              {status === "COMING_SOON"
-                ? "This platform is not available to connect yet."
+            ) : (
+              <ConnectionStatusBadge status="NOT_CONNECTED" />
+            )}
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {comingSoon
+              ? "This platform is not available to connect yet."
+              : hasConnections
+                ? "Choose which account is the default for publishing."
                 : "Link an account to publish to this platform."}
-            </p>
-          )}
+          </p>
         </div>
       </div>
 
-      <div className="min-h-12 space-y-2 text-sm text-muted-foreground">
-        {connection?.createdAt ? (
-          <p>
-            Connected{" "}
-            <time dateTime={connection.createdAt}>
-              {formatDate(connection.createdAt)}
-            </time>
-          </p>
-        ) : null}
-        {connection?.expiresAt ? (
-          <p className="flex items-center gap-2">
-            <CalendarClock aria-hidden="true" className="size-4" />
-            Expires{" "}
-            <time dateTime={connection.expiresAt}>
-              {formatDate(connection.expiresAt)}
-            </time>
-          </p>
-        ) : null}
-      </div>
+      {connections.length ? (
+        <ul className="space-y-3">
+          {connections.map((connection) => {
+            const reconnecting = connection.effectiveStatus !== "ACTIVE";
+            return (
+              <li
+                key={connection.id}
+                className="rounded-md border border-border bg-background p-4"
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-sm font-medium">
+                        {connection.platformAccountName ?? "Linked account"}
+                      </p>
+                      <span className="rounded-sm border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                        {connection.accountType === "PAGE"
+                          ? "Page"
+                          : connection.accountType === "ORGANIZATION"
+                            ? "Organization"
+                            : "Profile"}
+                      </span>
+                      {connection.isDefault ? (
+                        <span className="inline-flex items-center gap-1 rounded-sm bg-primary/10 px-2 py-0.5 text-xs text-primary">
+                          <Star aria-hidden="true" className="size-3" /> Default
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ConnectionStatusBadge
+                        status={connection.effectiveStatus}
+                      />
+                      {connection.effectiveStatus === "EXPIRING" &&
+                      connection.daysLeft !== null ? (
+                        <span className="text-xs text-warning">
+                          Expires in {connection.daysLeft} day
+                          {connection.daysLeft === 1 ? "" : "s"}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Connected{" "}
+                      <time dateTime={connection.createdAt}>
+                        {formatDate(connection.createdAt)}
+                      </time>
+                      {connection.expiresAt ? (
+                        <>
+                          {" "}
+                          ·{" "}
+                          <CalendarClock
+                            aria-hidden="true"
+                            className="inline size-3.5"
+                          />{" "}
+                          expires{" "}
+                          <time dateTime={connection.expiresAt}>
+                            {formatDate(connection.expiresAt)}
+                          </time>
+                        </>
+                      ) : null}
+                    </p>
+                    {connection.lastErrorCode ? (
+                      <p className="text-xs text-warning">
+                        Last check: {connection.lastErrorCode}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {reconnecting ? (
+                      <BaseButton
+                        type="button"
+                        isLoading={pendingConnect}
+                        disabled={pendingConnect}
+                        onClick={() => onConnect(platform.key, connection.id)}
+                        className="h-9 rounded-sm bg-primary px-3 text-sm text-primary-foreground hover:bg-primary-hover"
+                      >
+                        Reconnect
+                      </BaseButton>
+                    ) : null}
+                    <BaseButton
+                      type="button"
+                      isLoading={pendingCheckId === connection.id}
+                      disabled={pendingCheckId === connection.id}
+                      onClick={() => onCheck(connection.id)}
+                      className="h-9 rounded-sm border border-border bg-card px-3 text-sm text-foreground hover:bg-accent"
+                    >
+                      Check now
+                    </BaseButton>
+                    {!connection.isDefault ? (
+                      <BaseButton
+                        type="button"
+                        isLoading={pendingDefaultId === connection.id}
+                        disabled={pendingDefaultId === connection.id}
+                        onClick={() => onMakeDefault(connection.id)}
+                        className="h-9 rounded-sm border border-border bg-card px-3 text-sm text-foreground hover:bg-accent"
+                      >
+                        Make default
+                      </BaseButton>
+                    ) : null}
+                    <BaseButton
+                      type="button"
+                      disabled={pendingDisconnectId === connection.id}
+                      onClick={() => setConfirming(connection)}
+                      className="h-9 rounded-sm border border-border bg-card px-3 text-sm text-foreground hover:bg-accent"
+                    >
+                      Disconnect
+                    </BaseButton>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
 
-      <div aria-live="polite" className="flex flex-col gap-2 sm:flex-row">
-        {status === "COMING_SOON" ? (
+      <div className="flex flex-wrap gap-2" aria-live="polite">
+        {comingSoon ? (
           <BaseButton
             type="button"
             disabled
-            className="h-10 w-full rounded-sm border border-border bg-muted px-4 text-sm text-muted-foreground sm:w-auto"
+            className="h-10 rounded-sm border border-border bg-muted px-4 text-sm text-muted-foreground"
           >
             Coming soon
           </BaseButton>
-        ) : status === "CONNECTED" || status === "EXPIRED" ? (
-          <>
-            {status === "EXPIRED" ? (
-              <BaseButton
-                type="button"
-                disabled={disabled}
-                isLoading={pendingConnect}
-                aria-busy={pendingConnect}
-                onClick={() => onConnect(platform.key)}
-                className="h-10 w-full rounded-sm bg-primary px-4 text-sm text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-ring sm:w-auto"
-              >
-                {pendingConnect ? "Redirecting..." : connectLabel}
-              </BaseButton>
-            ) : null}
-            <BaseButton
-              type="button"
-              disabled={pendingDisconnect}
-              onClick={() => setConfirmOpen(true)}
-              className="h-10 w-full rounded-sm border border-border bg-background px-4 text-sm text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring sm:w-auto"
-            >
-              Disconnect
-            </BaseButton>
-          </>
         ) : (
           <BaseButton
             type="button"
-            disabled={disabled}
+            disabled={pendingConnect}
             isLoading={pendingConnect}
-            aria-busy={pendingConnect}
             onClick={() => onConnect(platform.key)}
-            className="h-10 w-full rounded-sm bg-primary px-4 text-sm text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-ring sm:w-auto"
+            className="h-10 rounded-sm bg-primary px-4 text-sm text-primary-foreground hover:bg-primary-hover"
           >
-            {pendingConnect ? "Redirecting..." : connectLabel}
+            {pendingConnect
+              ? "Redirecting…"
+              : hasConnections
+                ? `Connect another ${platform.key === "facebook" ? "Page" : "account"}`
+                : "Connect"}
           </BaseButton>
         )}
       </div>
 
-      {confirmOpen ? (
+      {confirming ? (
         <DeleteConfirmModal
-          open={confirmOpen}
-          loading={pendingDisconnect}
-          title={`Disconnect ${platform.name}?`}
-          message={`You won't be able to publish to ${platform.name} until you reconnect. Existing posts and history are kept.`}
+          open
+          loading={pendingDisconnectId === confirming.id}
+          title={`Disconnect ${confirming.platformAccountName ?? platform.name}?`}
+          message="You won't be able to publish to this account until you reconnect. Existing posts and history are kept."
           confirmLabel="Disconnect"
           cancelLabel="Keep connection"
-          onClose={() => setConfirmOpen(false)}
+          onClose={() => setConfirming(null)}
           onConfirm={confirmDisconnect}
         />
       ) : null}

@@ -153,9 +153,17 @@ export function ConnectionsSummaryCard() {
                   </p>
                 </div>
                 <span
-                  className={`shrink-0 rounded-sm px-2 py-1 text-xs ${connection.status === "CONNECTED" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}
+                  className={`shrink-0 rounded-sm px-2 py-1 text-xs ${connection.effectiveStatus === "ACTIVE" || connection.effectiveStatus === "EXPIRING" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}
                 >
-                  {connection.status === "CONNECTED" ? "Connected" : "Expired"}
+                  {connection.effectiveStatus === "ACTIVE"
+                    ? "Connected"
+                    : connection.effectiveStatus === "EXPIRING"
+                      ? "Expiring soon"
+                      : connection.effectiveStatus === "EXPIRED"
+                        ? "Expired"
+                        : connection.effectiveStatus === "REVOKED"
+                          ? "Revoked"
+                          : "Needs attention"}
                 </span>
               </li>
             ))}

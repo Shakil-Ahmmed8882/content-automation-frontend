@@ -56,11 +56,34 @@ function CompletionToastDescription({
       ))}
       {failures.map((publication) => (
         <p key={publication.id}>
-          {publication.platform.name}:{" "}
-          {publication.failureReason ?? "Publish failed"}
+          {publication.platform.name}: {failureText(publication)}
         </p>
       ))}
     </div>
+  );
+}
+
+const publishErrorCopy: Record<string, string> = {
+  "token-expired":
+    "The access token expired. Reconnect this account before publishing again.",
+  "token-revoked":
+    "Access to this account was removed. Reconnect it before publishing again.",
+  "permission-missing":
+    "The platform did not grant the permissions needed to publish.",
+  "rate-limited":
+    "The platform is rate limiting requests. You can retry later.",
+  "provider-error":
+    "The platform could not complete this publish. You can retry.",
+  "content-rejected": "The platform rejected this post's content.",
+  "no-account": "Reconnect this account before publishing.",
+  unknown: "The publish failed for an unexpected reason.",
+};
+
+function failureText(publication: PublicationDetail) {
+  return (
+    (publication.errorCode && publishErrorCopy[publication.errorCode]) ||
+    publication.failureReason ||
+    "Publish failed"
   );
 }
 
@@ -309,12 +332,25 @@ export function ExecutionDetailPage({ executionId }: { executionId: string }) {
                   </dd>
                 </div>
               </dl>
-              {publication.failureReason ? (
+              {publication.status === "FAILED" ? (
                 <p className="mt-4 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-                  {publication.failureReason}
+                  {failureText(publication)}
                 </p>
               ) : null}
-              {publication.retryable ? (
+              {publication.errorCode === "token-expired" ||
+              publication.errorCode === "token-revoked" ||
+              publication.errorCode === "permission-missing" ||
+              publication.errorCode === "no-account" ? (
+                <Link
+                  href={routes.connections}
+                  className="mt-4 inline-flex rounded-sm border border-border bg-background px-3 py-2 text-sm text-link underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  Reconnect {publication.platform.name}
+                </Link>
+              ) : null}
+              {publication.retryable &&
+              (publication.errorCode === "rate-limited" ||
+                publication.errorCode === "provider-error") ? (
                 <BaseButton
                   type="button"
                   className="mt-4 border border-border bg-background text-foreground hover:bg-accent active:scale-[0.96]"

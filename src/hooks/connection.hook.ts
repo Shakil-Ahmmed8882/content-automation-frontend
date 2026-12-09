@@ -7,11 +7,15 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import {
+  checkConnection,
   completeConnectionCallback,
+  disconnectById,
   disconnectConnection,
   listConnections,
   listFacebookPages,
   selectFacebookPage,
+  selectFacebookPages,
+  setDefaultConnection,
   startConnection,
 } from "@/api/connection.api";
 import { getPlatforms } from "@/api/platform.api";
@@ -54,22 +58,36 @@ export function useConnectedPlatformKeys(): ConnectedPlatformKey[] {
       .map((platform) => [platform.key, platform]),
   );
 
-  return (connections.data ?? []).flatMap((connection) => {
-    const platform = livePlatformByKey.get(connection.platform.key);
-    if (!platform) return [];
-    return [
-      {
-        key: platform.key,
-        name: platform.name,
-        status: connection.status,
-        accountName: connection.platformAccountName,
-      },
-    ];
-  });
+  return (connections.data ?? [])
+    .filter((connection) => connection.isDefault)
+    .flatMap((connection) => {
+      const platform = livePlatformByKey.get(connection.platform.key);
+      if (!platform) return [];
+      return [
+        {
+          key: platform.key,
+          name: platform.name,
+          status: connection.effectiveStatus,
+          accountName: connection.platformAccountName,
+        },
+      ];
+    });
 }
 
 export function useStartConnection() {
-  return useMutation({ mutationFn: startConnection });
+  return useMutation({
+    mutationFn: ({
+      platform,
+      reconnect,
+      reconnectId,
+      returnTo,
+    }: {
+      platform: string;
+      reconnect?: boolean;
+      reconnectId?: string;
+      returnTo?: "connections" | "composer";
+    }) => startConnection(platform, { reconnect, reconnectId, returnTo }),
+  });
 }
 
 export function useConnectionCallback() {
@@ -77,6 +95,7 @@ export function useConnectionCallback() {
   return useMutation({
     mutationFn: completeConnectionCallback,
     onSuccess: (result) => {
+      if (result.kind === "no-pages") return;
       if (result.kind === "select-page") {
         client.setQueryData<FacebookPage[]>(
           facebookPagesQueryKey,
@@ -87,8 +106,7 @@ export function useConnectionCallback() {
       client.setQueryData<Connection[]>(connectionQueryKey, (current) => {
         if (!current) return [result.connection];
         const next = current.filter(
-          (connection) =>
-            connection.platform.key !== result.connection.platform.key,
+          (connection) => connection.id !== result.connection.id,
         );
         return [...next, result.connection];
       });
@@ -114,10 +132,29 @@ export function useSelectFacebookPage() {
     onSuccess: (connection) => {
       client.setQueryData<Connection[]>(connectionQueryKey, (current) => {
         if (!current) return [connection];
-        const next = current.filter(
-          (item) => item.platform.key !== connection.platform.key,
-        );
+        const next = current.filter((item) => item.id !== connection.id);
         return [...next, connection];
+      });
+      client.removeQueries({ queryKey: facebookPagesQueryKey });
+      void client.invalidateQueries({ queryKey: connectionQueryKey });
+    },
+  });
+}
+
+export function useSelectFacebookPages() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: selectFacebookPages,
+    onSuccess: (selected) => {
+      client.setQueryData<Connection[]>(connectionQueryKey, (current) => {
+        const existing = current ?? [];
+        const selectedIds = new Set(
+          selected.map((connection) => connection.id),
+        );
+        return [
+          ...existing.filter((connection) => !selectedIds.has(connection.id)),
+          ...selected,
+        ];
       });
       client.removeQueries({ queryKey: facebookPagesQueryKey });
       void client.invalidateQueries({ queryKey: connectionQueryKey });
@@ -134,6 +171,49 @@ export function useDisconnectConnection() {
         current?.filter((connection) => connection.platform.key !== platform),
       );
       client.removeQueries({ queryKey: facebookPagesQueryKey });
+      void client.invalidateQueries({ queryKey: connectionQueryKey });
+    },
+  });
+}
+
+export function useDisconnectById() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: disconnectById,
+    onSuccess: (_result, connectionId) => {
+      client.setQueryData<Connection[]>(connectionQueryKey, (current) =>
+        current?.filter((connection) => connection.id !== connectionId),
+      );
+      void client.invalidateQueries({ queryKey: connectionQueryKey });
+    },
+  });
+}
+
+export function useSetDefaultConnection() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: setDefaultConnection,
+    onSuccess: (updated) => {
+      client.setQueryData<Connection[]>(connectionQueryKey, (current) =>
+        current?.map((connection) =>
+          connection.platform.key === updated.platform.key
+            ? { ...connection, isDefault: connection.id === updated.id }
+            : connection,
+        ),
+      );
+      void client.invalidateQueries({ queryKey: connectionQueryKey });
+    },
+  });
+}
+
+export function useCheckConnection() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: checkConnection,
+    onSuccess: (connection) => {
+      client.setQueryData<Connection[]>(connectionQueryKey, (current) =>
+        current?.map((item) => (item.id === connection.id ? connection : item)),
+      );
       void client.invalidateQueries({ queryKey: connectionQueryKey });
     },
   });

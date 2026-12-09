@@ -14,6 +14,7 @@ import type {
   ExecutionDetail,
   ExecutionListParams,
   PublicationDetail,
+  PublishTarget,
 } from "@/types/execution.type";
 import { useAuthCooldown } from "./auth.hook";
 
@@ -31,6 +32,7 @@ function queuePublication(publication: PublicationDetail): PublicationDetail {
     ...publication,
     status: "PENDING",
     failureReason: null,
+    errorCode: null,
     retryable: false,
   };
 }
@@ -81,11 +83,11 @@ export function usePublishPost() {
   return useMutation({
     mutationFn: ({
       postId,
-      platforms,
+      targets,
     }: {
       postId: string;
-      platforms: string[];
-    }) => publishPost(postId, platforms),
+      targets: PublishTarget[];
+    }) => publishPost(postId, targets),
     onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: executionQueryKey });
       void queryClient.invalidateQueries({

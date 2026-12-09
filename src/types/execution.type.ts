@@ -33,6 +33,7 @@ export interface PublicationDetail {
   externalPostUrl: string | null;
   publishedAt: string | null;
   failureReason: string | null;
+  errorCode: string | null;
   retryable: boolean;
   retryCount: number;
 }
@@ -72,6 +73,11 @@ export interface ExecutionListParams {
 export interface StartPublishResult {
   executionId: string;
   status: ExecutionStatus;
+}
+
+export interface PublishTarget {
+  platformKey: string;
+  connectionId?: string;
 }
 
 export interface RetryPublicationResult {

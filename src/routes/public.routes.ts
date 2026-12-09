@@ -27,4 +27,12 @@ export const footerColumns = [
       { title: "Facebook Page", url: "/#features" },
     ],
   },
+  {
+    title: "Legal",
+    links: [
+      { title: "Privacy", url: "/privacy" },
+      { title: "Terms", url: "/terms" },
+      { title: "Data deletion", url: "/data-deletion" },
+    ],
+  },
 ] as const;

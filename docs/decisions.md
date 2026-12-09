@@ -595,6 +595,15 @@ sets `NEXT_PUBLIC_API_BASE_URL=/api/v1` and `API_PROXY_TARGET=<render url>`; loc
 **Why:** cookies become first-party to the frontend host and CORS is no longer involved. The backend
 `FRONTEND_URL` is still needed for OAuth callback redirects.
 
+## D36 - Actionable social connection errors and no-Page setup
+
+**Problem:** provider denials, missing posting scopes, temporary provider outages, and users without a Facebook Page
+all appeared as one generic failure or an unexplained empty picker.
+**Decision:** mirror the backend's closed OAuth error codes in `OAuthErrorBanner`; show a dedicated Facebook Page
+creation card for `no-pages`; its Check again action requests consent again. Keep the existing callback parameter names.
+**Why:** specific copy provides the next useful action while keeping provider details out of URLs and user-facing text.
+**Tests:** `tests/connections-ui.test.tsx` covers status rendering, no-Page guidance, and OAuth-code copy.
+
 ## D35 - Session check rides out a sleeping backend instead of failing
 
 **Problem:** The Render free-tier backend sleeps when idle and takes about a minute to boot on the next request.

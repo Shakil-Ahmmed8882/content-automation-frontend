@@ -15,26 +15,36 @@ import { PostNotice } from "./PostNotice";
 type TargetPlatform = {
   key: string;
   name: string;
-  status: "CONNECTED" | "EXPIRED" | "COMING_SOON" | "NOT_CONNECTED";
+  status: Connection["effectiveStatus"] | "COMING_SOON" | "NOT_CONNECTED";
   accountName: string | null;
+  isPublishable: boolean;
   platform: Platform;
 };
 
 function buildTargets(platforms: Platform[], connections: Connection[]) {
-  const connectionByKey = new Map(
-    connections.map((connection) => [connection.platform.key, connection]),
-  );
+  const connectionsByKey = new Map<string, Connection[]>();
+  for (const connection of connections) {
+    const group = connectionsByKey.get(connection.platform.key) ?? [];
+    group.push(connection);
+    connectionsByKey.set(connection.platform.key, group);
+  }
   return platforms
     .filter((platform) => platform.isActive)
     .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
     .map<TargetPlatform>((platform) => {
-      const connection = connectionByKey.get(platform.key);
+      const accounts = connectionsByKey.get(platform.key) ?? [];
+      const connection =
+        accounts.find((item) => item.isDefault && item.isPublishable) ??
+        accounts.find((item) => item.isPublishable) ??
+        accounts.find((item) => item.isDefault) ??
+        accounts[0];
       if (platform.status === "COMING_SOON") {
         return {
           key: platform.key,
           name: platform.name,
           status: "COMING_SOON",
           accountName: null,
+          isPublishable: false,
           platform,
         };
       }
@@ -44,14 +54,16 @@ function buildTargets(platforms: Platform[], connections: Connection[]) {
           name: platform.name,
           status: "NOT_CONNECTED",
           accountName: null,
+          isPublishable: false,
           platform,
         };
       }
       return {
         key: platform.key,
         name: platform.name,
-        status: connection.status,
+        status: connection.effectiveStatus,
         accountName: connection.platformAccountName,
+        isPublishable: connection.isPublishable,
         platform,
       };
     });
@@ -68,7 +80,7 @@ function TargetSkeleton() {
 }
 
 function targetReason(target: TargetPlatform) {
-  if (target.status === "CONNECTED") return "Connected";
+  if (target.isPublishable) return "Connected";
   if (target.status === "EXPIRED") return "Connection expired";
   if (target.status === "COMING_SOON") return "Coming soon";
   return "Connect first";
@@ -96,7 +108,7 @@ export function TargetPlatforms({
   const connectedKeys = useMemo(
     () =>
       targets
-        .filter((target) => target.status === "CONNECTED")
+        .filter((target) => target.isPublishable)
         .map((target) => target.key),
     [targets],
   );
@@ -179,7 +191,7 @@ export function TargetPlatforms({
             {targets.map((target) => {
               const inputId = `target-${target.key}`;
               const reasonId = `${inputId}-reason`;
-              const connected = target.status === "CONNECTED";
+              const connected = target.isPublishable;
               return (
                 <div
                   key={target.key}
@@ -219,7 +231,9 @@ export function TargetPlatforms({
                           ? `${targetReason(target)} as ${target.accountName}`
                           : targetReason(target)}
                       </p>
-                      {target.status === "EXPIRED" ? (
+                      {target.status === "EXPIRED" ||
+                      target.status === "REVOKED" ||
+                      target.status === "ERROR" ? (
                         <Link
                           href={routes.connections}
                           className="mt-2 inline-flex rounded-sm text-xs text-link hover:underline focus-visible:outline-2 focus-visible:outline-ring"

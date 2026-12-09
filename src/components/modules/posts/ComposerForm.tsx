@@ -18,6 +18,7 @@ import { useConnections } from "@/hooks/connection.hook";
 import { useCreatePost } from "@/hooks/post.hook";
 import { toApiError } from "@/lib/api-error";
 import { routes } from "@/routes";
+import type { Connection } from "@/types/connection.type";
 import {
   type CreatePostInput,
   createPostSchema,
@@ -172,17 +173,27 @@ export function ComposerForm() {
 
   const selectedPreviewPlatforms = useMemo<PreviewPlatform[]>(() => {
     const selected = new Set(selectedKeys);
-    return (connections.data ?? [])
-      .filter(
-        (connection) =>
-          connection.status === "CONNECTED" &&
-          selected.has(connection.platform.key),
-      )
-      .map((connection) => ({
-        key: connection.platform.key,
-        name: connection.platform.name,
-        accountName: connection.platformAccountName,
-      }));
+    const grouped = new Map<string, Connection[]>();
+    for (const connection of connections.data ?? []) {
+      if (!selected.has(connection.platform.key)) continue;
+      const group = grouped.get(connection.platform.key) ?? [];
+      group.push(connection);
+      grouped.set(connection.platform.key, group);
+    }
+    return Array.from(grouped.values()).flatMap((accounts) => {
+      const connection =
+        accounts.find((item) => item.isDefault && item.isPublishable) ??
+        accounts.find((item) => item.isPublishable);
+      return connection
+        ? [
+            {
+              key: connection.platform.key,
+              name: connection.platform.name,
+              accountName: connection.platformAccountName,
+            },
+          ]
+        : [];
+    });
   }, [connections.data, selectedKeys]);
 
   const handleAvailabilityChange = useCallback(

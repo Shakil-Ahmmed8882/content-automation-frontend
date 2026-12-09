@@ -3,6 +3,7 @@ import type {
   ExecutionDetail,
   ExecutionListItem,
   ExecutionListParams,
+  PublishTarget,
   RetryExecutionResult,
   RetryPublicationResult,
   StartPublishResult,
@@ -25,11 +26,11 @@ export async function getExecution(id: string, signal?: AbortSignal) {
     .data;
 }
 
-export async function publishPost(postId: string, platforms: string[]) {
+export async function publishPost(postId: string, targets: PublishTarget[]) {
   return (
     await apiClient<StartPublishResult>(`/posts/${postId}/publish`, {
       method: "POST",
-      body: { platforms },
+      body: { targets },
     })
   ).data;
 }

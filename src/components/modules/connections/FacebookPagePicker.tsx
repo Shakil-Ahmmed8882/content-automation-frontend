@@ -4,16 +4,13 @@ import { AlertCircle, Link2, RotateCcw } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { BaseButton } from "@/components/reusable-ui-blocks/buttons/BaseButton";
-import {
-  RadioGroup,
-  RadioGroupItem,
-} from "@/components/reusable-ui-blocks/form/primitives";
 import { MultipageModal } from "@/components/reusable-ui-blocks/modal/multipage-modal/MultipageModal";
 import { NoResultFoundWrapper } from "@/components/reusable-ui-blocks/placeholder/no-results-found-wrapper/NoResultFoundWrapper";
 import { BaseSkeleton } from "@/components/reusable-ui-blocks/placeholder/skeletons/BaseSkeleton";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   useFacebookPages,
-  useSelectFacebookPage,
+  useSelectFacebookPages,
 } from "@/hooks/connection.hook";
 import { toApiError } from "@/lib/api-error";
 import { apiMessage } from "./connection-ui.helpers";
@@ -38,6 +35,39 @@ function isExpiredSelection(error: unknown) {
   );
 }
 
+export function FacebookNoPagesCard({ onRestart }: { onRestart: () => void }) {
+  return (
+    <div className="rounded-lg border border-border bg-muted p-5 text-center">
+      <div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-md bg-card text-muted-foreground">
+        <Link2 aria-hidden="true" className="size-5" />
+      </div>
+      <p className="font-medium">
+        Facebook only lets apps publish to Pages, not personal profiles.
+      </p>
+      <ol className="mt-3 space-y-1 text-left text-sm text-muted-foreground">
+        <li>1. Create a Page (about 2 minutes).</li>
+        <li>2. Come back here.</li>
+        <li>3. Check again.</li>
+      </ol>
+      <a
+        href="https://www.facebook.com/pages/create"
+        target="_blank"
+        rel="noreferrer"
+        className="mt-3 inline-flex text-link underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        Create a Facebook Page
+      </a>
+      <BaseButton
+        type="button"
+        onClick={onRestart}
+        className="mt-4 h-10 rounded-sm border border-border bg-background px-4 text-sm text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        Check again
+      </BaseButton>
+    </div>
+  );
+}
+
 export function FacebookPagePicker({
   open,
   onClose,
@@ -47,32 +77,32 @@ export function FacebookPagePicker({
   onClose: () => void;
   onRestart: () => Promise<void>;
 }) {
-  const [selectedPageId, setSelectedPageId] = useState("");
+  const [selectedPageIds, setSelectedPageIds] = useState<string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const optionIdPrefix = useId();
   const pages = useFacebookPages(open);
-  const selectPage = useSelectFacebookPage();
-  const selectedPage = useMemo(
-    () => pages.data?.find((page) => page.id === selectedPageId),
-    [pages.data, selectedPageId],
+  const selectPages = useSelectFacebookPages();
+  const selectedPages = useMemo(
+    () => pages.data?.filter((page) => selectedPageIds.includes(page.id)) ?? [],
+    [pages.data, selectedPageIds],
   );
 
   useEffect(() => {
     if (open) {
-      setSelectedPageId("");
+      setSelectedPageIds([]);
       setFormError(null);
     }
   }, [open]);
 
   async function submit() {
-    if (!selectedPageId || selectPage.isPending) return;
+    if (selectedPageIds.length === 0 || selectPages.isPending) return;
     setFormError(null);
     try {
-      await selectPage.mutateAsync(selectedPageId);
+      await selectPages.mutateAsync(selectedPageIds);
       toast.success(
-        selectedPage
-          ? `Facebook Page connected: ${selectedPage.name}.`
-          : "Facebook Page connected.",
+        selectedPages.length === 1
+          ? `Facebook Page connected: ${selectedPages[0]?.name}.`
+          : `${selectedPages.length} Facebook Pages connected.`,
       );
       onClose();
     } catch (error) {
@@ -108,8 +138,8 @@ export function FacebookPagePicker({
               Choose a Facebook Page
             </h2>
             <p className="text-sm text-muted-foreground">
-              Pick the Page this workspace should publish to. You can disconnect
-              it later from the Connections page.
+              Choose one or more Pages to connect. You can set a default and
+              disconnect each Page later from Connections.
             </p>
           </div>
 
@@ -163,48 +193,43 @@ export function FacebookPagePicker({
             <NoResultFoundWrapper
               data={pages.data ?? []}
               fallback={
-                <div className="rounded-lg border border-border bg-muted p-5 text-center">
-                  <div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-md bg-card text-muted-foreground">
-                    <Link2 aria-hidden="true" className="size-5" />
-                  </div>
-                  <p className="font-medium">No Facebook Pages found</p>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    You need to be an admin of a Facebook Page to connect.
-                  </p>
-                  <BaseButton
-                    type="button"
-                    onClick={() => void pages.refetch()}
-                    disabled={pages.isFetching}
-                    className="mt-4 h-10 rounded-sm border border-border bg-background px-4 text-sm text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    Try again
-                  </BaseButton>
-                </div>
+                <FacebookNoPagesCard onRestart={() => void restart()} />
               }
             >
               <fieldset className="space-y-3">
                 <legend className="text-sm font-medium">
-                  Choose a Facebook Page
+                  Choose Facebook Pages
                 </legend>
-                <RadioGroup
-                  value={selectedPageId}
-                  onValueChange={setSelectedPageId}
-                  aria-label="Choose a Facebook Page"
-                >
-                  {(pages.data ?? []).map((page, index) => {
-                    const optionId = `${optionIdPrefix}-${index}`;
-                    return (
-                      <label
-                        key={page.id}
-                        htmlFor={optionId}
-                        className="flex cursor-pointer items-center gap-3 rounded-lg border border-border bg-background p-4 text-sm transition-[background-color,border-color] duration-150 hover:bg-accent has-[[data-state=checked]]:border-ring"
-                      >
-                        <RadioGroupItem id={optionId} value={page.id} />
-                        <span className="min-w-0 truncate">{page.name}</span>
-                      </label>
-                    );
-                  })}
-                </RadioGroup>
+                {(pages.data ?? []).map((page, index) => {
+                  const optionId = `${optionIdPrefix}-${index}`;
+                  return (
+                    <label
+                      key={page.id}
+                      htmlFor={optionId}
+                      className="flex cursor-pointer items-center gap-3 rounded-lg border border-border bg-background p-4 text-sm transition-[background-color,border-color] duration-150 hover:bg-accent has-[[data-state=checked]]:border-ring"
+                    >
+                      <Checkbox
+                        id={optionId}
+                        checked={selectedPageIds.includes(page.id)}
+                        onCheckedChange={(checked) =>
+                          setSelectedPageIds((current) =>
+                            checked === true
+                              ? Array.from(new Set([...current, page.id]))
+                              : current.filter((id) => id !== page.id),
+                          )
+                        }
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {page.name}
+                      </span>
+                      {page.category ? (
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {page.category}
+                        </span>
+                      ) : null}
+                    </label>
+                  );
+                })}
               </fieldset>
             </NoResultFoundWrapper>
           )}
@@ -219,7 +244,7 @@ export function FacebookPagePicker({
             <BaseButton
               type="button"
               onClick={onClose}
-              disabled={selectPage.isPending}
+              disabled={selectPages.isPending}
               className="h-10 rounded-sm border border-border bg-background px-4 text-sm text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
             >
               Cancel
@@ -228,17 +253,18 @@ export function FacebookPagePicker({
               type="button"
               onClick={submit}
               disabled={
-                !selectedPageId ||
-                selectPage.isPending ||
+                selectedPageIds.length === 0 ||
+                selectPages.isPending ||
                 pages.isPending ||
                 pages.isError ||
                 (pages.data ?? []).length === 0
               }
-              isLoading={selectPage.isPending}
-              aria-busy={selectPage.isPending}
+              isLoading={selectPages.isPending}
+              aria-busy={selectPages.isPending}
               className="h-10 rounded-sm bg-primary px-4 text-sm text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-ring"
             >
-              Connect this Page
+              Connect {selectedPageIds.length || "selected"} Page
+              {selectedPageIds.length === 1 ? "" : "s"}
             </BaseButton>
           </div>
         </div>

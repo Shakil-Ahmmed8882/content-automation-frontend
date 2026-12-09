@@ -394,6 +394,7 @@ Tokens are AES-256-GCM encrypted at rest and never returned. One connection per 
 - Access: auth. `:platform` = platform **key** (e.g. `linkedin`, `facebook`).
 - Success **200** `"Authorization URL generated"`, `data: { authUrl: string }`. Frontend does `window.location.href = authUrl`.
 - Issues a single-use random `state` stored in Redis for **10 minutes**, bound to `{userId, platformKey}`.
+- Optional `?reconnect=true` adds Facebook's `auth_type=rerequest` so a user can regrant permissions they declined earlier.
 - Errors: 404 `"Platform not found"`; 400 `"This platform is not available to connect yet"` (status != LIVE; note `isActive=false` is **not** checked); 501 `"No integration is wired for this platform yet"`.
 - LinkedIn scopes: `openid profile w_member_social`. Facebook scopes: `pages_show_list,pages_manage_posts,pages_read_engagement`.
 
@@ -401,19 +402,25 @@ Tokens are AES-256-GCM encrypted at rest and never returned. One connection per 
 - Access: **public (NOT auth-guarded)** - identity comes from the `state`.
 - **Two kinds of caller, two answers** (decided by `isBrowserNavigation` in `connection.utils.ts`; see "Browser navigation" below). A **programmatic** call (no `Sec-Fetch-Mode: navigate`; the frontend callback page's XHR, Postman, curl, tests) gets JSON. Status 200, with `data` of `ConnectCallbackResult`:
   - LinkedIn and Facebook-with-exactly-one-Page: message `"Platform connected successfully"`, `{ kind:"connected", connection: Connection }`.
-  - Facebook with 0 or 2+ Pages: message `"Select a Page to finish connecting"`, `{ kind:"select-page", pages: FacebookPage[] }` (the page list can be **empty** if the user administers no Pages - handle this state). Held in Redis for 10 min keyed by userId (one in-flight Facebook connect per user).
-- Errors: 400 `"Invalid or expired OAuth state"` (unknown, expired, replayed, or state for a different platform); 400 `"Missing authorization code"` (e.g. user denied consent: provider sends `?error=access_denied&state=...` and no `code`; state is consumed); 400 `"This platform is not available to connect yet"`; 404 `"Platform not found"`; 501; **502** `"Failed to exchange LinkedIn authorization code"`, `"Failed to fetch LinkedIn member identity"`, `"Failed to exchange Facebook authorization code"`, `"Failed to obtain a long-lived Facebook token"`, `"Failed to list Facebook Pages"`, `"No Facebook Page returned"`.
+  - Facebook with 2+ Pages: message `"Select a Page to finish connecting"`, `{ kind:"select-page", pages: FacebookPage[] }`. Pages are held in Redis for 10 minutes keyed by userId.
+  - Facebook with no Pages: `{ kind:"no-pages" }`; no Redis selection is written.
+- Callback errors use fixed `?error=` codes: `cancelled`, `invalid-state`, `permission-denied`, `no-pages`, `app-not-authorized`, `provider-unavailable`, `token-exchange-failed`, `account-in-use`, `failed`. Required scopes are verified after consent. Provider messages and response bodies are not returned to clients.
 - Cookies: none set/needed.
-- Provider redirect URIs are configured in backend env as `LINKEDIN_REDIRECT_URI` / `FACEBOOK_REDIRECT_URI` = `http://localhost:5000/api/v1/connections/<key>/callback` (the **backend** URL, registered in the provider consoles; unchanged).
+- Provider redirect URIs use `LINKEDIN_REDIRECT_URI` / `FACEBOOK_REDIRECT_URI`, defaulting to `${BACKEND_URL}/api/v1/connections/<key>/callback`; production requires the matching public HTTPS URL registered in the provider consoles. `FRONTEND_URL` accepts a comma-separated origin list for CORS; callback redirects use its first origin.
 - **Browser navigation (provider redirects the user's browser to the backend URL).** Detected by `Sec-Fetch-Mode: navigate`; when the browser sends no `Sec-Fetch-Mode` (Safari older than 16.4) by `Accept` containing `text/html` and not `application/json`. Any other `Sec-Fetch-Mode` (`cors`, `same-origin`, `no-cors`) is programmatic. The backend runs the same handshake, then answers **HTTP 302** to `${FRONTEND_URL}/connections?<one param>` (trailing slash on `FRONTEND_URL` tolerated; if `FRONTEND_URL` is unset or not http(s) the JSON response is returned instead). The target is built only from config, the fixed path and the fixed codes below, never from request input, and never contains a code, token, provider message or id. Response also carries `Cache-Control: no-store` and `Vary: Sec-Fetch-Mode, Accept`.
 
   | Outcome | `Location` |
   | --- | --- |
   | Connected (LinkedIn; Facebook with exactly one Page) | `/connections?connected=<platformKey>` (key of the stored connection, e.g. `linkedin`) |
-  | Facebook needs a Page choice (`select-page`, 0 or 2+ Pages) | `/connections?select=facebook` |
+  | Facebook needs a Page choice (`select-page`, 2+ Pages) | `/connections?select=facebook` |
+  | Facebook account has no managed Page | `/connections?error=no-pages` |
   | Provider `error` is `access_denied` / `user_cancelled_login` / `user_cancelled_authorize` (no code) | `/connections?error=cancelled` |
   | `state` missing, unknown, expired, replayed, or for another platform | `/connections?error=invalid-state` |
-  | Anything else (other provider error, missing code, 502 token exchange, platform not live/wired, unexpected error) | `/connections?error=failed` |
+  | Missing/declined scope | `/connections?error=permission-denied` |
+  | Provider app access unavailable | `/connections?error=app-not-authorized` |
+  | Provider outage / rate limit | `/connections?error=provider-unavailable` |
+  | Token exchange rejected | `/connections?error=token-exchange-failed` |
+  | Unknown error | `/connections?error=failed` |
 
   The frontend `ConnectionsPage` consumes `connected`, `select` and `error` and strips them from the URL. The `/connections/callback/[platform]` page (for a redirect URI moved to a frontend route) keeps calling this endpoint with `fetch` (programmatic path, JSON). Both paths consume the single-use `state`. The 302 branch is covered by `tests/e2e/connection-callback-redirect.e2e.test.ts` in the backend (provider mocked); a real LinkedIn/Facebook consent was **not** automated, so the live round trip is **UNVERIFIED** until the owner runs it once.
 
@@ -684,3 +691,16 @@ Backend endpoints present but not (necessarily) consumed: `GET /payments/callbac
 - Retry-button double-click race outcome.
 - Live Cloudinary / LinkedIn / Facebook / bKash behaviour.
 - All response shapes: derived from code (no captured examples exist in Postman or docs).
+
+## Multi-user social connections contract update (2026-12-09)
+
+This addendum supersedes earlier one-account descriptions above.
+
+- `GET /connections` returns all of the caller's connection rows, with `accountType`, stored `status`, computed `effectiveStatus`, `daysLeft`, `grantedScopes`, `lastCheckedAt`, `lastErrorCode`, `isDefault`, and `isPublishable`. Tokens are never returned.
+- `GET /connections/:platform/connect` accepts optional `reconnect=<connectionId>` and `returnTo=connections|composer`; legacy `reconnect=true` remains accepted. Callback redirects keep `connected`, `select`, and `error`, and add `cid` for the connected row.
+- `POST /connections/facebook/select-page` accepts `{pageIds:string[]}` and returns `Connection[]`; legacy `{pageId:string}` still returns one `Connection`. Page choices include `category`.
+- `POST /connections/:id/check` verifies an owner-scoped row; `PATCH /connections/:id` with `{isDefault:true}` chooses the default; `DELETE /connections/:id` removes one owner-scoped row. Legacy `DELETE /connections/:platform` removes all of that caller's rows for that platform.
+- `POST /posts/:id/publish` accepts `{targets:[{platformKey,connectionId?}]}`; a missing `connectionId` resolves to that platform's default. Legacy `{platforms:[string]}` and `{platformKeys:[string]}` remain accepted. Publishability errors include a closed `code` and `platformKey`.
+- Public Meta callbacks are `POST /legal/facebook/deauthorize` and `POST /legal/facebook/data-deletion` (form or JSON `signed_request`). Deletion status is `GET /legal/data-deletion/:code`.
+
+\n

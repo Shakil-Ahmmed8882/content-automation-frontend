@@ -8,9 +8,11 @@ import { BaseButton } from "@/components/reusable-ui-blocks/buttons/BaseButton";
 import { NoResultFoundWrapper } from "@/components/reusable-ui-blocks/placeholder/no-results-found-wrapper/NoResultFoundWrapper";
 import { CardSkeletonV2 } from "@/components/reusable-ui-blocks/placeholder/skeletons/CardSkeletons";
 import {
+  useCheckConnection,
   useConnections,
-  useDisconnectConnection,
+  useDisconnectById,
   usePlatforms,
+  useSetDefaultConnection,
   useStartConnection,
 } from "@/hooks/connection.hook";
 import { routes } from "@/routes";
@@ -90,9 +92,13 @@ function ConnectionsError({
 }
 
 function byPlatformKey(connections: Connection[]) {
-  return new Map(
-    connections.map((connection) => [connection.platform.key, connection]),
-  );
+  const grouped = new Map<string, Connection[]>();
+  for (const connection of connections) {
+    const rows = grouped.get(connection.platform.key) ?? [];
+    rows.push(connection);
+    grouped.set(connection.platform.key, rows);
+  }
+  return grouped;
 }
 
 function sortPlatforms(platforms: Platform[]) {
@@ -107,13 +113,17 @@ export default function ConnectionsPage() {
   const platforms = usePlatforms();
   const connections = useConnections();
   const startConnect = useStartConnection();
-  const disconnect = useDisconnectConnection();
+  const disconnect = useDisconnectById();
+  const setDefault = useSetDefaultConnection();
+  const check = useCheckConnection();
   const [pendingConnectKey, setPendingConnectKey] = useState<string | null>(
     null,
   );
-  const [pendingDisconnectKey, setPendingDisconnectKey] = useState<
-    string | null
-  >(null);
+  const [pendingDisconnectId, setPendingDisconnectId] = useState<string | null>(
+    null,
+  );
+  const [pendingCheckId, setPendingCheckId] = useState<string | null>(null);
+  const [pendingDefaultId, setPendingDefaultId] = useState<string | null>(null);
   const handledConnectedRef = useRef<string | null>(null);
 
   const sortedPlatforms = useMemo(
@@ -129,16 +139,29 @@ export default function ConnectionsPage() {
   const selectFacebook = searchParams.get("select") === "facebook";
   const oauthError = normalizeOAuthError(searchParams.get("error"));
   const connectedKey = searchParams.get("connected");
+  const connectedId = searchParams.get("cid");
+  const connectedSignature = connectedKey
+    ? `${connectedKey}:${connectedId ?? ""}`
+    : null;
   const platformsPending = platforms.isPending;
   const platformList = platforms.data;
   const refetchConnections = connections.refetch;
   const hasNoConnectedAccounts = (connections.data ?? []).length === 0;
 
-  async function connect(platformKey: string) {
+  async function connect(
+    platformKey: string,
+    reconnect = false,
+    reconnectId?: string,
+  ) {
     if (startConnect.isPending) return;
     setPendingConnectKey(platformKey);
     try {
-      const result = await startConnect.mutateAsync(platformKey);
+      const result = await startConnect.mutateAsync({
+        platform: platformKey,
+        reconnect,
+        reconnectId,
+        returnTo: "connections",
+      });
       window.location.assign(result.authUrl);
     } catch (failure) {
       toast.error(apiMessage(failure));
@@ -146,16 +169,41 @@ export default function ConnectionsPage() {
     }
   }
 
-  async function disconnectPlatform(platformKey: string) {
-    setPendingDisconnectKey(platformKey);
+  async function disconnectConnection(connectionId: string) {
+    setPendingDisconnectId(connectionId);
     try {
-      await disconnect.mutateAsync(platformKey);
-      const platformName =
-        sortedPlatforms.find((platform) => platform.key === platformKey)
-          ?.name ?? "Platform";
-      toast.success(`${platformName} disconnected.`);
+      await disconnect.mutateAsync(connectionId);
+      toast.success("Account disconnected.");
     } finally {
-      setPendingDisconnectKey(null);
+      setPendingDisconnectId(null);
+    }
+  }
+
+  async function checkConnection(connectionId: string) {
+    setPendingCheckId(connectionId);
+    try {
+      const result = await check.mutateAsync(connectionId);
+      toast.success(
+        result.isPublishable
+          ? `${result.platform.name} connection is ready to publish.`
+          : `${result.platform.name} needs to be reconnected.`,
+      );
+    } catch (failure) {
+      toast.error(apiMessage(failure));
+    } finally {
+      setPendingCheckId(null);
+    }
+  }
+
+  async function makeDefault(connectionId: string) {
+    setPendingDefaultId(connectionId);
+    try {
+      await setDefault.mutateAsync(connectionId);
+      toast.success("Default publishing account updated.");
+    } catch (failure) {
+      toast.error(apiMessage(failure));
+    } finally {
+      setPendingDefaultId(null);
     }
   }
 
@@ -174,13 +222,13 @@ export default function ConnectionsPage() {
   // slug); the toast fires once per value even under strict-mode double effects;
   // the param is stripped like the error/select ones.
   useEffect(() => {
-    if (!connectedKey) {
+    if (!connectedKey || !connectedSignature) {
       handledConnectedRef.current = null;
       return;
     }
     if (platformsPending) return;
-    if (handledConnectedRef.current === connectedKey) return;
-    handledConnectedRef.current = connectedKey;
+    if (handledConnectedRef.current === connectedSignature) return;
+    handledConnectedRef.current = connectedSignature;
 
     void refetchConnections({ cancelRefetch: false });
 
@@ -191,13 +239,14 @@ export default function ConnectionsPage() {
       (!platformList && isPlatformKey(connectedKey) ? connectedKey : null);
     if (platformName) {
       toast.success(`${platformName} connected.`, {
-        id: `connected-${connectedKey}`,
+        id: `connected-${connectedSignature}`,
       });
     }
 
     router.replace(routes.connections, { scroll: false });
   }, [
     connectedKey,
+    connectedSignature,
     platformsPending,
     platformList,
     refetchConnections,
@@ -220,7 +269,11 @@ export default function ConnectionsPage() {
       </header>
 
       {oauthError ? (
-        <OAuthErrorBanner code={oauthError} onDismiss={closeQueryState} />
+        <OAuthErrorBanner
+          code={oauthError}
+          onDismiss={closeQueryState}
+          onReconnect={() => void connect("facebook", true)}
+        />
       ) : null}
 
       {!loading && !error && hasNoConnectedAccounts ? (
@@ -247,11 +300,17 @@ export default function ConnectionsPage() {
               <PlatformCard
                 key={platform.key}
                 platform={platform}
-                connection={connectionByKey.get(platform.key)}
+                connections={connectionByKey.get(platform.key) ?? []}
                 pendingConnect={pendingConnectKey === platform.key}
-                pendingDisconnect={pendingDisconnectKey === platform.key}
-                onConnect={connect}
-                onDisconnect={disconnectPlatform}
+                pendingDisconnectId={pendingDisconnectId}
+                pendingCheckId={pendingCheckId}
+                pendingDefaultId={pendingDefaultId}
+                onConnect={(key, reconnectId) =>
+                  connect(key, Boolean(reconnectId), reconnectId)
+                }
+                onCheck={checkConnection}
+                onDisconnect={disconnectConnection}
+                onMakeDefault={makeDefault}
               />
             ))}
           </div>
@@ -261,7 +320,7 @@ export default function ConnectionsPage() {
       <FacebookPagePicker
         open={selectFacebook}
         onClose={closeQueryState}
-        onRestart={() => connect("facebook")}
+        onRestart={() => connect("facebook", true)}
       />
     </div>
   );
